@@ -160,3 +160,121 @@ export async function searchProducts(query: string, signal?: AbortSignal): Promi
   const json = await res.json();
   return json as SearchResponse;
 }
+
+export class VoiceError extends Error {
+  code: 'AUTH' | 'LIMIT' | 'UNAVAILABLE' | 'BAD_AUDIO' | 'NETWORK';
+  constructor(message: string, code: VoiceError['code']) {
+    super(message);
+    this.name = 'VoiceError';
+    this.code = code;
+  }
+}
+
+export async function transcribeAudio(
+  blob: Blob,
+  signal?: AbortSignal
+): Promise<{ text: string; lowConfidence: boolean }> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api/voice/transcribe`, {
+      method: 'POST',
+      headers: {
+        ...retailerAuthHeaders(),
+        'Content-Type': blob.type || 'audio/webm',
+      },
+      body: blob,
+      cache: 'no-store',
+      signal,
+    });
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new VoiceError('Could not reach the server.', 'NETWORK');
+  }
+
+  if (res.status === 401) {
+    throw new VoiceError('Your session expired.', 'AUTH');
+  }
+  if (res.status === 429) {
+    let msg = 'Voice limit reached. Please type your search.';
+    try {
+      const errJson = await res.json();
+      if (errJson && typeof errJson.message === 'string' && errJson.message.trim()) {
+        msg = errJson.message.trim();
+      }
+    } catch {
+      // fallback message
+    }
+    throw new VoiceError(msg, 'LIMIT');
+  }
+  if (res.status === 503) {
+    throw new VoiceError('Voice search is unavailable.', 'UNAVAILABLE');
+  }
+  if (res.status === 400 || res.status === 413) {
+    throw new VoiceError('Invalid audio recording.', 'BAD_AUDIO');
+  }
+  if (!res.ok) {
+    throw new VoiceError('Voice search is unavailable.', 'UNAVAILABLE');
+  }
+
+  const json = await res.json();
+  return {
+    text: (json.text || '').trim(),
+    lowConfidence: Boolean(json.lowConfidence),
+  };
+}
+
+export interface RegisterPayload {
+  name: string;
+  phone: string;
+  password: string;
+  address?: string;
+}
+
+export interface RegisterResponse {
+  token: string;
+  data: {
+    _id: string;
+    name: string;
+    phone: string;
+    role: string;
+    address?: string;
+  };
+}
+
+export async function registerRetailer(
+  payload: RegisterPayload
+): Promise<RegisterResponse> {
+  const body: RegisterPayload = {
+    name: payload.name,
+    phone: payload.phone,
+    password: payload.password,
+    ...(payload.address ? { address: payload.address } : {}),
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('Could not reach the server. Please try again.');
+  }
+
+  const json = await res.json().catch(() => ({}));
+
+  if (res.status === 409) {
+    throw new Error('This phone number is already registered. Please log in.');
+  }
+  if (!res.ok) {
+    throw new Error(json?.message || 'Registration failed. Please try again.');
+  }
+
+  return {
+    token: json.token,
+    data: json.data,
+  };
+}

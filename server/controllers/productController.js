@@ -1,12 +1,14 @@
 const Product = require('../models/Product');
 const Fuse   = require('fuse.js');
 
+const ACTIVE_FILTER = { isActive: { $ne: false } };
+
 // @desc    Get all products
 // @route   GET /api/products
 // @access  Public
 const getProducts = async (req, res, next) => {
   try {
-    const products = await Product.find();
+    const products = await Product.find(ACTIVE_FILTER);
     res.status(200).json({ success: true, count: products.length, data: products });
   } catch (error) {
     next(error);
@@ -90,7 +92,7 @@ const getSearchResults = async (req, res, next) => {
     // Full documents returned; score projected for sorting only — stripped
     // before response so no extra field leaks beyond what the schema defines.
     const textResults = await Product.find(
-      { $text: { $search: q } },
+      { ...ACTIVE_FILTER, $text: { $search: q } },
       { score: { $meta: 'textScore' } }
     ).sort({ score: { $meta: 'textScore' } });
 
@@ -107,8 +109,8 @@ const getSearchResults = async (req, res, next) => {
     }
 
     // ── 3. Stage 2: Fuse.js fuzzy fallback (only reached when Stage 1 = 0) ───
-    // Load full catalog — no inStock filter, mirroring GET /api/products exactly.
-    const allProducts = await Product.find();
+    // Load full active catalog — no inStock filter, mirroring GET /api/products exactly.
+    const allProducts = await Product.find(ACTIVE_FILTER);
 
     // threshold: 0.4 is a starting point — tune this value as the catalog grows.
     // Keys are weighted roughly evenly because generic/shorthand terms (e.g. "chips")

@@ -67,7 +67,7 @@ export default function AdminLoginPage() {
         </div>
 
         {/* Form card */}
-        <div className="bg-slate-900/60 backdrop-blur border border-slate-800/60 rounded-2xl p-8 shadow-2xl">
+        <div className="bg-slate-900/60 backdrop-blur border border-slate-800/60 rounded-2xl p-6 sm:p-8 shadow-2xl">
           <h2 className="text-lg font-semibold text-white mb-6">Sign in to your account</h2>
 
           {/* Error banner */}
@@ -128,7 +128,7 @@ export default function AdminLoginPage() {
               id="admin-login-btn"
               type="submit"
               disabled={loading}
-              className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg py-2.5 transition-colors shadow-lg shadow-indigo-500/25"
+              className="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-lg py-2.5 min-h-[44px] transition-colors shadow-lg shadow-indigo-500/25"
             >
               {loading ? (
                 <>

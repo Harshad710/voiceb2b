@@ -126,7 +126,7 @@ export default function ProfilePage() {
                   </div>
                   <span className="text-slate-600 font-medium">Lifetime Spent</span>
                 </div>
-                <span className="font-bold text-[#185FA5]">${stats.totalSpent.toFixed(2)}</span>
+                <span className="font-bold text-[#185FA5]">₹{stats.totalSpent.toFixed(2)}</span>
               </div>
               
               <div className="flex justify-between items-center py-3">

@@ -1,10 +1,20 @@
-import { redirect } from 'next/navigation';
+'use client';
 
-/**
- * The root "/" route has no content in Phase 2.
- * Redirect immediately to the first working page: /admin/orders.
- * This saves the admin from having to type the full URL every time.
- */
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { getRetailerToken } from '@/lib/shopApi';
+
 export default function HomePage() {
-  redirect('/admin/orders');
+  const router = useRouter();
+
+  useEffect(() => {
+    const token = getRetailerToken();
+    router.replace(token ? '/shop' : '/shop/login');
+  }, [router]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <p className="text-sm text-slate-500">Loading...</p>
+    </div>
+  );
 }

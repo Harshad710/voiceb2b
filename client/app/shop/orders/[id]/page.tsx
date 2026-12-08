@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 
 import { retailerAuthHeaders } from '@/lib/shopApi';
 import { Order, OrderItem, Product } from '@/lib/types';
+import ProductImage from '@/components/ProductImage';
 
 function OrderStatusBadge({ status }: { status: string }) {
   let bg = '';
@@ -111,7 +112,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
         <div className="bg-white rounded-xl shadow-sm border border-slate-100 p-5">
           <div className="flex justify-between items-center mb-4">
             <OrderStatusBadge status={order.status} />
-            <span className="text-sm font-bold text-[#185FA5]">${order.totalAmount.toFixed(2)}</span>
+            <span className="text-sm font-bold text-[#185FA5]">₹{order.totalAmount.toFixed(2)}</span>
           </div>
 
           <div className="space-y-3 text-sm">
@@ -161,10 +162,10 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
                       <p className="font-semibold text-slate-500 italic">Product no longer available</p>
                       <div className="flex justify-between items-center mt-2">
                         <p className="text-sm font-medium text-slate-900">
-                          ${item.priceAtPurchase.toFixed(2)} <span className="text-slate-500 font-normal">x {item.quantity}</span>
+                          ₹{item.priceAtPurchase.toFixed(2)} <span className="text-slate-500 font-normal">x {item.quantity}</span>
                         </p>
                         <p className="text-sm font-bold text-[#185FA5]">
-                          ${(item.priceAtPurchase * item.quantity).toFixed(2)}
+                          ₹{(item.priceAtPurchase * item.quantity).toFixed(2)}
                         </p>
                       </div>
                     </div>
@@ -175,17 +176,12 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
               return (
                 <li key={`${typeof product === 'string' ? product : product._id}-${index}`} className="p-4 flex gap-4">
                   <div className="w-16 h-16 bg-slate-50 rounded-lg flex-shrink-0 relative overflow-hidden border border-slate-100 flex items-center justify-center p-1.5">
-                    {product.imageUrl ? (
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8 text-slate-300">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" />
-                      </svg>
-                    )}
+                    <ProductImage
+                      src={product.imageUrl}
+                      category={product.category}
+                      alt={product.name}
+                      className="w-full h-full object-contain"
+                    />
                   </div>
                   <div className="flex-1">
                     <p className="font-semibold text-slate-900 line-clamp-2">{product.name}</p>
@@ -194,10 +190,10 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
                     )}
                     <div className="flex justify-between items-center mt-2">
                       <p className="text-sm font-medium text-slate-900">
-                        ${item.priceAtPurchase.toFixed(2)} <span className="text-slate-500 font-normal">x {item.quantity}</span>
+                        ₹{item.priceAtPurchase.toFixed(2)} <span className="text-slate-500 font-normal">x {item.quantity}</span>
                       </p>
                       <p className="text-sm font-bold text-[#185FA5]">
-                        ${(item.priceAtPurchase * item.quantity).toFixed(2)}
+                        ₹{(item.priceAtPurchase * item.quantity).toFixed(2)}
                       </p>
                     </div>
                   </div>

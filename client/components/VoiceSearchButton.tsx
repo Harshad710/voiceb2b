@@ -1,333 +1,439 @@
 'use client';
 
-/**
- * VoiceSearchButton — Phase 5 voice search overlay for /shop
- *
- * State machine: idle → listening → searching → (results handled by parent)
- *
- * Key design decisions:
- * - Feature-detected at mount; renders null if Web Speech API is unsupported.
- * - Three independent timers (noInput, silence, hardCap) stored in useRef so they
- *   survive re-renders without stale closures or duplicate registrations.
- * - All timers cleared on: manual ✕ close, recognition.onend, component unmount,
- *   and when any timer fires and transitions state.
- * - AbortController forwarded from parent to cancel stale in-flight searches.
- */
-
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { Mic, X } from 'lucide-react';
+import { transcribeAudio, VoiceError } from '@/lib/shopApi';
 
-// ─── Web Speech API type declarations ────────────────────────────────────────
-// The standard types are not in lib.dom.d.ts by default in all TS configs.
-interface SpeechRecognitionEvent extends Event {
-  resultIndex: number;
-  results: SpeechRecognitionResultList;
-}
-interface SpeechRecognitionErrorEvent extends Event {
-  error: string;
-}
-interface ISpeechRecognition extends EventTarget {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  maxAlternatives: number;
-  start(): void;
-  stop(): void;
-  abort(): void;
-  onresult: ((e: SpeechRecognitionEvent) => void) | null;
-  onerror: ((e: SpeechRecognitionErrorEvent) => void) | null;
-  onend: (() => void) | null;
-  onstart: (() => void) | null;
-  onspeechstart: (() => void) | null;
-}
-declare global {
-  interface Window {
-    SpeechRecognition?: new () => ISpeechRecognition;
-    webkitSpeechRecognition?: new () => ISpeechRecognition;
-  }
-}
-// ─────────────────────────────────────────────────────────────────────────────
+const NO_SPEECH_MS = 5000;
+const SILENCE_MS = 2000;
+const HARD_CAP_MS = 15000;
+const MIN_SPEECH_MS = 300;
+const MIN_BLOB_BYTES = 1000;
+const LEVEL_THRESHOLD = 0.02;
 
-export type VoiceState = 'idle' | 'listening' | 'searching';
+const MIME_CANDIDATES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+];
+
+const VOICE_ERROR_MESSAGES: Record<Exclude<VoiceError['code'], 'LIMIT'>, string> = {
+  AUTH: 'Your session expired. Please log in again.',
+  UNAVAILABLE: 'Voice search is unavailable right now. Please type your search.',
+  BAD_AUDIO: 'I could not use that recording. Please try again.',
+  NETWORK: 'Could not reach the server. Please type your search.',
+};
+
+export type VoiceState = 'idle' | 'listening' | 'transcribing';
 
 interface VoiceSearchButtonProps {
-  /** Called when voice input resolves to a transcript the parent should search for. */
-  onSearch: (transcript: string, signal: AbortSignal) => void;
-  /** Called to tell the parent a new search is beginning (show spinner, clear errors). */
+  onSearch: (transcript: string, signal: AbortSignal, lowConfidence?: boolean) => void;
   onSearchStart: () => void;
-  /** Signal whether a search is currently in-flight (disables triggering a new one mid-flight). */
   isSearching: boolean;
+  onError?: (message: string) => void;
+  onCancel?: () => void;
 }
-
-// ── Timer durations ───────────────────────────────────────────────────────────
-const NO_INPUT_TIMEOUT_MS = 5000;  // silence before any speech → back to idle, no search
-const SILENCE_TIMEOUT_MS = 3000;   // silence after last word → stop + search
-const HARD_CAP_TIMEOUT_MS = 15000; // absolute ceiling → stop + search
 
 export default function VoiceSearchButton({
   onSearch,
   onSearchStart,
   isSearching,
+  onError,
+  onCancel,
 }: VoiceSearchButtonProps) {
-  // ── Feature detection ─────────────────────────────────────────────────────
-  const [isSupported, setIsSupported] = useState<boolean | null>(null); // null = not yet detected
+  const [isSupported, setIsSupported] = useState<boolean | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
+  const [rms, setRms] = useState(0);
+
+  const voiceStateRef = useRef<VoiceState>('idle');
+  const unmountedRef = useRef(false);
+  const startingRef = useRef(false);
+  const cancelledStartRef = useRef(false);
+
+  const onSearchRef = useRef(onSearch);
+  const onSearchStartRef = useRef(onSearchStart);
+  const onErrorRef = useRef(onError);
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => { onSearchRef.current = onSearch; }, [onSearch]);
+  useEffect(() => { onSearchStartRef.current = onSearchStart; }, [onSearchStart]);
+  useEffect(() => { onErrorRef.current = onError; }, [onError]);
+  useEffect(() => { onCancelRef.current = onCancel; }, [onCancel]);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const discardedRef = useRef(false);
+  const speechDetectedRef = useRef(false);
+  const speechMsRef = useRef(0);
+  const lastLoudAtRef = useRef(0);
+  const startAtRef = useRef(0);
+
+  const meterIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const hardCapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fallbackSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+
+  const setStateSynced = useCallback((next: VoiceState) => {
+    voiceStateRef.current = next;
+    if (!unmountedRef.current) {
+      setVoiceState(next);
+    }
+  }, []);
+
   useEffect(() => {
     const supported =
       typeof window !== 'undefined' &&
-      !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+      !!navigator.mediaDevices?.getUserMedia &&
+      typeof window.MediaRecorder !== 'undefined';
     setIsSupported(supported);
   }, []);
 
-  // ── State machine ─────────────────────────────────────────────────────────
-  const [voiceState, setVoiceState] = useState<VoiceState>('idle');
-  const [liveTranscript, setLiveTranscript] = useState(''); // display only
-
-  // ── Refs (survive re-renders, no stale closures) ──────────────────────────
-  const recognitionRef = useRef<ISpeechRecognition | null>(null);
-  const noInputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hardCapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const finalTranscriptRef = useRef('');
-  const interimTranscriptRef = useRef('');
-  const speechDetectedRef = useRef(false); // guards noInputTimer clearing
-  const voiceStateRef = useRef<VoiceState>('idle'); // shadow for use inside callbacks
-
-  // Keep voiceStateRef in sync with voiceState
-  useEffect(() => {
-    voiceStateRef.current = voiceState;
-  }, [voiceState]);
-
-  // Stable refs for callbacks passed from parent (avoid stale closure from re-renders)
-  const onSearchRef = useRef(onSearch);
-  const onSearchStartRef = useRef(onSearchStart);
-  useEffect(() => { onSearchRef.current = onSearch; }, [onSearch]);
-  useEffect(() => { onSearchStartRef.current = onSearchStart; }, [onSearchStart]);
-
-  // ── Timer utilities ───────────────────────────────────────────────────────
-  const clearAllTimers = useCallback(() => {
-    if (noInputTimerRef.current !== null) {
-      clearTimeout(noInputTimerRef.current);
-      noInputTimerRef.current = null;
-    }
-    if (silenceTimerRef.current !== null) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
+  const releaseAll = useCallback(() => {
+    if (meterIntervalRef.current !== null) {
+      clearInterval(meterIntervalRef.current);
+      meterIntervalRef.current = null;
     }
     if (hardCapTimerRef.current !== null) {
       clearTimeout(hardCapTimerRef.current);
       hardCapTimerRef.current = null;
     }
+    if (fallbackSpeechTimerRef.current !== null) {
+      clearTimeout(fallbackSpeechTimerRef.current);
+      fallbackSpeechTimerRef.current = null;
+    }
+
+    const rec = mediaRecorderRef.current;
+    if (rec) {
+      if (rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+
+    if (audioCtxRef.current) {
+      if (audioCtxRef.current.state !== 'closed') {
+        try {
+          void audioCtxRef.current.close();
+        } catch {
+          // ignore
+        }
+      }
+      audioCtxRef.current = null;
+    }
+
+    if (!unmountedRef.current) {
+      setRms(0);
+    }
   }, []);
 
-  // ── Core: stop recognition and optionally search ──────────────────────────
-  const stopListeningAndSearch = useCallback(
-    (reason: 'noInput' | 'silence' | 'hardCap' | 'manualClose') => {
-      // Guard: only act if we are still in listening state
+  const stopRecording = useCallback(
+    (discard: boolean) => {
       if (voiceStateRef.current !== 'listening') return;
+      discardedRef.current = discard;
 
-      clearAllTimers();
-
-      const rec = recognitionRef.current;
-      if (rec) {
-        // Detach all handlers before stop() so onend doesn't re-trigger this function
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-        rec.onstart = null;
-        rec.onspeechstart = null;
-        try { rec.stop(); } catch { /* already stopped — ignore */ }
-        recognitionRef.current = null;
+      if (meterIntervalRef.current !== null) {
+        clearInterval(meterIntervalRef.current);
+        meterIntervalRef.current = null;
+      }
+      if (hardCapTimerRef.current !== null) {
+        clearTimeout(hardCapTimerRef.current);
+        hardCapTimerRef.current = null;
+      }
+      if (fallbackSpeechTimerRef.current !== null) {
+        clearTimeout(fallbackSpeechTimerRef.current);
+        fallbackSpeechTimerRef.current = null;
       }
 
-      const transcript = (finalTranscriptRef.current + ' ' + interimTranscriptRef.current).trim();
-
-      // noInput OR manual close with nothing captured → return to idle, no search
-      if (reason === 'noInput' || (reason === 'manualClose' && !transcript)) {
-        finalTranscriptRef.current = '';
-        interimTranscriptRef.current = '';
-        speechDetectedRef.current = false;
-        setLiveTranscript('');
-        setVoiceState('idle');
-        return;
-      }
-
-      // All other cases: silence timer, hard cap, manual close with transcript → search
-      if (!transcript) {
-        setLiveTranscript('');
-        setVoiceState('idle');
-        return;
-      }
-
-      // ── Transition to searching ───────────────────────────────────────────
-      setVoiceState('searching');
-
-      // Build a new AbortController for this request
-      const controller = new AbortController();
-
-      onSearchStartRef.current();
-      onSearchRef.current(transcript, controller.signal);
-
-      // Brief "Searching…" flash then return to idle
-      // The parent owns the results state; we just hand off the transcript.
-      setTimeout(() => {
-        if (voiceStateRef.current === 'searching') {
-          setVoiceState('idle');
-          setLiveTranscript('');
-          finalTranscriptRef.current = '';
-          interimTranscriptRef.current = '';
-          speechDetectedRef.current = false;
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+          return;
+        } catch {
+          // fall through to releaseAll
         }
-      }, 400);
+      }
+      releaseAll();
+      setStateSynced('idle');
     },
-    [clearAllTimers]
+    [releaseAll, setStateSynced]
   );
 
-  // ── resetSilenceTimer — created after stopListeningAndSearch is stable ────
-  const resetSilenceTimer = useCallback(() => {
-    if (silenceTimerRef.current !== null) {
-      clearTimeout(silenceTimerRef.current);
-    }
-    silenceTimerRef.current = setTimeout(() => {
-      silenceTimerRef.current = null;
-      stopListeningAndSearch('silence');
-    }, SILENCE_TIMEOUT_MS);
-  }, [stopListeningAndSearch]);
-
-  // ── Start listening ───────────────────────────────────────────────────────
-  const startListening = useCallback(() => {
-    if (voiceState !== 'idle' || isSearching) return;
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
-
-    // Reset transcript state
-    finalTranscriptRef.current = '';
-    interimTranscriptRef.current = '';
-    speechDetectedRef.current = false;
-    setLiveTranscript('');
-
-    const recognition = new SpeechRecognition();
-    recognition.lang = 'en-IN';
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
-    recognitionRef.current = recognition;
-
-    // ── onresult: update live transcript + manage timers ──────────────────
-    recognition.onresult = (e: SpeechRecognitionEvent) => {
-      if (voiceStateRef.current !== 'listening') return;
-
-      let newFinal = '';
-      let newInterim = '';
-
-      for (let i = 0; i < e.results.length; i++) {
-        if (e.results[i].isFinal) {
-          newFinal += e.results[i][0].transcript;
-        } else {
-          newInterim += e.results[i][0].transcript;
-        }
-      }
-
-      finalTranscriptRef.current = newFinal;
-      interimTranscriptRef.current = newInterim;
-      setLiveTranscript((newFinal + ' ' + newInterim).trim());
-
-      // First speech detected → clear noInputTimer permanently
-      if (!speechDetectedRef.current) {
-        speechDetectedRef.current = true;
-        if (noInputTimerRef.current !== null) {
-          clearTimeout(noInputTimerRef.current);
-          noInputTimerRef.current = null;
-        }
-      }
-
-      // Reset silence timer on every result (interim or final)
-      resetSilenceTimer();
-    };
-
-    // ── onerror ───────────────────────────────────────────────────────────
-    recognition.onerror = (e: SpeechRecognitionErrorEvent) => {
-      if (e.error === 'aborted') return; // we triggered this ourselves — ignore
-      clearAllTimers();
-      finalTranscriptRef.current = '';
-      interimTranscriptRef.current = '';
-      speechDetectedRef.current = false;
-      setLiveTranscript('');
-      recognitionRef.current = null;
-      setVoiceState('idle');
-    };
-
-    // ── onend: fired by Chrome when continuous recognition stops naturally ─
-    // If our own handlers already moved voiceState past 'listening', this is a no-op.
-    recognition.onend = () => {
-      if (voiceStateRef.current === 'listening') {
-        stopListeningAndSearch('silence');
-      }
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      recognitionRef.current = null;
-      setVoiceState('idle');
+  const startListening = useCallback(async () => {
+    if (
+      voiceStateRef.current !== 'idle' ||
+      isSearching ||
+      startingRef.current ||
+      streamRef.current
+    ) {
       return;
     }
 
-    setVoiceState('listening');
+    startingRef.current = true;
+    cancelledStartRef.current = false;
+    onErrorRef.current?.('');
 
-    // ── Start three independent timers ────────────────────────────────────
-
-    // 1. noInputTimer — cancelled permanently on first speech
-    noInputTimerRef.current = setTimeout(() => {
-      noInputTimerRef.current = null;
-      if (!speechDetectedRef.current) {
-        stopListeningAndSearch('noInput');
+    // a) Create AudioContext and resume() synchronously before any await (iPhone Safari)
+    let ctx: AudioContext | null = null;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        ctx = new AudioCtx();
+        void ctx.resume();
+        audioCtxRef.current = ctx;
       }
-    }, NO_INPUT_TIMEOUT_MS);
+    } catch {
+      ctx = null;
+      audioCtxRef.current = null;
+    }
 
-    // 2. silenceTimer — initial start; resets on every onresult
-    resetSilenceTimer();
+    // b) Request microphone stream
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err: unknown) {
+      startingRef.current = false;
+      releaseAll();
+      if (!unmountedRef.current && !cancelledStartRef.current) {
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError') {
+          onErrorRef.current?.(
+            'Microphone access is blocked. Allow it in your browser settings, or type your search.'
+          );
+        } else if (name === 'NotFoundError') {
+          onErrorRef.current?.('No microphone found.');
+        } else {
+          onErrorRef.current?.('Could not start the microphone.');
+        }
+      }
+      setStateSynced('idle');
+      return;
+    }
 
-    // 3. hardCapTimer — absolute ceiling, never reset
-    hardCapTimerRef.current = setTimeout(() => {
-      hardCapTimerRef.current = null;
-      stopListeningAndSearch('hardCap');
-    }, HARD_CAP_TIMEOUT_MS);
-  }, [voiceState, isSearching, resetSilenceTimer, stopListeningAndSearch, clearAllTimers]);
+    if (unmountedRef.current || cancelledStartRef.current) {
+      startingRef.current = false;
+      stream.getTracks().forEach((t) => t.stop());
+      releaseAll();
+      setStateSynced('idle');
+      return;
+    }
 
-  // ── Manual close (✕ button) ───────────────────────────────────────────────
-  const handleClose = useCallback(() => {
-    stopListeningAndSearch('manualClose');
-  }, [stopListeningAndSearch]);
+    streamRef.current = stream;
+    chunksRef.current = [];
+    discardedRef.current = false;
+    speechDetectedRef.current = false;
+    speechMsRef.current = 0;
+    lastLoudAtRef.current = 0;
+    startAtRef.current = Date.now();
 
-  // ── Cleanup on unmount ────────────────────────────────────────────────────
-  useEffect(() => {
-    return () => {
-      clearAllTimers();
-      const rec = recognitionRef.current;
-      if (rec) {
-        rec.onresult = null;
-        rec.onerror = null;
-        rec.onend = null;
-        rec.onstart = null;
-        rec.onspeechstart = null;
-        try { rec.abort(); } catch { /* ignore */ }
-        recognitionRef.current = null;
+    // c) Pick supported mimeType
+    const chosenMime = MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m));
+    let recorder: MediaRecorder;
+    try {
+      recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+    } catch {
+      startingRef.current = false;
+      releaseAll();
+      onErrorRef.current?.('Could not start the microphone.');
+      setStateSynced('idle');
+      return;
+    }
+    mediaRecorderRef.current = recorder;
+
+    recorder.ondataavailable = (e: BlobEvent) => {
+      if (e.data && e.data.size > 0) {
+        chunksRef.current.push(e.data);
       }
     };
-  }, [clearAllTimers]);
 
-  // ── Render ────────────────────────────────────────────────────────────────
-  // null until feature detection resolves; null permanently if unsupported
+    recorder.onstop = async () => {
+      const mime = recorder.mimeType || chosenMime || 'audio/webm';
+      const blob = new Blob(chunksRef.current, { type: mime });
+      chunksRef.current = [];
+      releaseAll();
+
+      if (unmountedRef.current) return;
+
+      if (discardedRef.current || blob.size < MIN_BLOB_BYTES) {
+        setStateSynced('idle');
+        return;
+      }
+
+      setStateSynced('transcribing');
+      const controller = new AbortController();
+      transcribeAbortRef.current = controller;
+
+      onSearchStartRef.current();
+
+      try {
+        const { text, lowConfidence } = await transcribeAudio(blob, controller.signal);
+        if (unmountedRef.current) return;
+
+        if (!text) {
+          onErrorRef.current?.('I could not hear that. Please try again or type your search.');
+          setStateSynced('idle');
+          return;
+        }
+
+        onSearchRef.current(text, controller.signal, lowConfidence);
+        setStateSynced('idle');
+      } catch (err: unknown) {
+        if (unmountedRef.current) return;
+        if (err instanceof Error && err.name === 'AbortError') {
+          releaseAll();
+          setStateSynced('idle');
+          onCancelRef.current?.();
+          return;
+        }
+        if (err instanceof VoiceError) {
+          if (err.code === 'LIMIT') {
+            onErrorRef.current?.(err.message);
+          } else {
+            onErrorRef.current?.(VOICE_ERROR_MESSAGES[err.code]);
+          }
+        } else {
+          onErrorRef.current?.(VOICE_ERROR_MESSAGES.UNAVAILABLE);
+        }
+        releaseAll();
+        setStateSynced('idle');
+      } finally {
+        if (transcribeAbortRef.current === controller) {
+          transcribeAbortRef.current = null;
+        }
+      }
+    };
+
+    // d) Start MediaRecorder, then connect AnalyserNode for level metering
+    try {
+      recorder.start();
+    } catch {
+      startingRef.current = false;
+      releaseAll();
+      onErrorRef.current?.('Could not start the microphone.');
+      setStateSynced('idle');
+      return;
+    }
+
+    startingRef.current = false;
+
+    // e) Enter listening state
+    setStateSynced('listening');
+
+    // Hard cap ceiling
+    hardCapTimerRef.current = setTimeout(() => {
+      hardCapTimerRef.current = null;
+      stopRecording(!speechDetectedRef.current);
+    }, HARD_CAP_MS);
+
+    // Connect AnalyserNode; if it fails, still record using HARD_CAP_MS + 1000ms speech fallback
+    let analyserOk = false;
+    if (ctx) {
+      try {
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        source.connect(analyser);
+        const timeData = new Float32Array(analyser.fftSize);
+        analyserOk = true;
+
+        meterIntervalRef.current = setInterval(() => {
+          if (voiceStateRef.current !== 'listening') return;
+          analyser.getFloatTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            sumSq += timeData[i] * timeData[i];
+          }
+          const currentRms = Math.sqrt(sumSq / timeData.length);
+          setRms(currentRms);
+
+          const now = Date.now();
+          if (currentRms > LEVEL_THRESHOLD) {
+            speechMsRef.current += 100;
+            lastLoudAtRef.current = now;
+            if (!speechDetectedRef.current && speechMsRef.current >= MIN_SPEECH_MS) {
+              speechDetectedRef.current = true;
+            }
+          }
+
+          if (!speechDetectedRef.current) {
+            if (now - startAtRef.current >= NO_SPEECH_MS) {
+              stopRecording(true);
+            }
+          } else if (lastLoudAtRef.current > 0 && now - lastLoudAtRef.current >= SILENCE_MS) {
+            stopRecording(false);
+          }
+        }, 100);
+      } catch {
+        analyserOk = false;
+      }
+    }
+
+    if (!analyserOk) {
+      fallbackSpeechTimerRef.current = setTimeout(() => {
+        fallbackSpeechTimerRef.current = null;
+        speechDetectedRef.current = true;
+      }, 1000);
+    }
+  }, [isSearching, releaseAll, setStateSynced, stopRecording]);
+
+  const handleClose = useCallback(() => {
+    if (startingRef.current) {
+      cancelledStartRef.current = true;
+    }
+    if (voiceStateRef.current === 'listening') {
+      stopRecording(!speechDetectedRef.current);
+    } else if (voiceStateRef.current === 'transcribing') {
+      if (transcribeAbortRef.current) {
+        transcribeAbortRef.current.abort();
+      }
+      releaseAll();
+      setStateSynced('idle');
+    }
+  }, [releaseAll, setStateSynced, stopRecording]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      cancelledStartRef.current = true;
+      if (transcribeAbortRef.current) {
+        transcribeAbortRef.current.abort();
+        transcribeAbortRef.current = null;
+      }
+      const rec = mediaRecorderRef.current;
+      if (rec) {
+        rec.ondataavailable = null;
+        rec.onstop = null;
+      }
+      releaseAll();
+    };
+  }, [releaseAll]);
+
   if (isSupported === null || !isSupported) return null;
 
   const isListening = voiceState === 'listening';
-  const isSearchingVoice = voiceState === 'searching';
+  const isTranscribing = voiceState === 'transcribing';
+  const isActive = isListening || isTranscribing;
+  const levelPct = Math.min(100, Math.round((rms / 0.15) * 100));
 
   return (
     <>
-      {/* ── Listening overlay: pulsing mic + live transcript + ✕ close ─────── */}
-      {isListening && (
+      {isActive && (
         <div
           className="fixed inset-0 z-[60] flex flex-col items-center justify-center"
           style={{ background: 'rgba(10, 22, 45, 0.92)', backdropFilter: 'blur(8px)' }}
@@ -349,60 +455,38 @@ export default function VoiceSearchButton({
             </div>
           </div>
 
-          {/* Live transcript */}
-          <div className="px-8 w-full max-w-sm text-center mb-10 min-h-[80px] flex items-center justify-center">
-            {liveTranscript ? (
-              <p
-                className="text-white text-2xl font-bold leading-snug"
-                style={{ textShadow: '0 2px 16px rgba(0,0,0,0.6)' }}
-              >
-                {liveTranscript}
-              </p>
-            ) : (
-              <p className="text-blue-200 text-lg font-medium opacity-70">
-                Listening…
-              </p>
+          {/* Status & RMS level bar */}
+          <div className="px-8 w-full max-w-sm text-center mb-10 min-h-[80px] flex flex-col items-center justify-center gap-4">
+            <p className="text-blue-200 text-lg font-medium opacity-90">
+              {isTranscribing ? 'Understanding...' : 'Listening... speak now'}
+            </p>
+            {isListening && (
+              <div className="w-48 h-1.5 bg-white/15 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#3b82f6] rounded-full transition-all duration-100"
+                  style={{ width: `${levelPct}%` }}
+                />
+              </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* ── Brief "Searching…" flash (searching state) ──────────────────────── */}
-      {isSearchingVoice && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center"
-          style={{ background: 'rgba(10, 22, 45, 0.75)', backdropFilter: 'blur(4px)' }}
-        >
-          <div
-            className="flex items-center gap-3 px-7 py-4 rounded-2xl"
-            style={{
-              background: 'rgba(24, 95, 165, 0.92)',
-              boxShadow: '0 8px 32px rgba(24, 95, 165, 0.45)',
-            }}
-          >
-            <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-            <span className="text-white text-base font-semibold tracking-wide">
-              Searching…
-            </span>
           </div>
         </div>
       )}
 
       {/* ── Mic trigger button / Close button (inline in search bar) ────────────── */}
       <button
-        id={isListening ? "voice-search-close" : "voice-search-mic"}
-        onClick={isListening ? handleClose : startListening}
-        disabled={isSearchingVoice || isSearching}
-        aria-label={isListening ? "Stop voice search" : "Search by voice"}
+        id={isActive ? 'voice-search-close' : 'voice-search-mic'}
+        onClick={isActive ? handleClose : startListening}
+        disabled={!isActive && isSearching}
+        aria-label={isActive ? 'Stop voice search' : 'Search by voice'}
         className="absolute right-1 top-1/2 -translate-y-1/2 z-[70] flex items-center justify-center rounded-full transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
         style={{
           width: '44px',
           height: '44px',
-          background: isListening ? 'rgba(255,255,255,0.1)' : 'transparent',
-          border: isListening ? '2px solid rgba(255,255,255,0.22)' : 'none',
+          background: isActive ? 'rgba(255,255,255,0.1)' : 'transparent',
+          border: isActive ? '2px solid rgba(255,255,255,0.22)' : 'none',
         }}
       >
-        {isListening ? (
+        {isActive ? (
           <X className="w-6 h-6 text-white" strokeWidth={2.5} />
         ) : (
           <Mic className="w-5 h-5 text-[#185FA5]" strokeWidth={2} />

@@ -150,7 +150,7 @@ export default function OrdersPage() {
                   {itemCount} {itemCount === 1 ? 'item' : 'items'}
                 </p>
                 <p className="font-bold text-[#185FA5]">
-                  ${order.totalAmount.toFixed(2)}
+                  ₹{order.totalAmount.toFixed(2)}
                 </p>
               </div>
             </Link>

@@ -7,6 +7,7 @@ import { fetchProducts, searchProducts } from '@/lib/shopApi';
 import { useCartStore } from '@/lib/cartStore';
 import { Product } from '@/lib/types';
 import VoiceSearchButton from '@/components/VoiceSearchButton';
+import ProductImage from '@/components/ProductImage';
 
 export default function ShopHome() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -126,7 +127,8 @@ export default function ShopHome() {
    * Called by VoiceSearchButton when the user finishes speaking.
    * Aborts any stale previous voice request, then fires the search.
    */
-  const handleVoiceSearch = useCallback(async (transcript: string, _signal: AbortSignal) => {
+  const handleVoiceSearch = useCallback(
+    async (transcript: string, _signal: AbortSignal, lowConfidence?: boolean) => {
     // Abort any still-in-flight voice request from a prior session
     if (voiceAbortControllerRef.current) {
       voiceAbortControllerRef.current.abort();
@@ -150,6 +152,16 @@ export default function ShopHome() {
       const res = await searchProducts(transcript, controller.signal);
       // Guard: if this request was aborted (newer voice search fired), drop results
       if (controller.signal.aborted) return;
+      if (lowConfidence && res.matchType !== 'exact') {
+        setSearchQuery('');
+        setSearchResults([]);
+        setSearchMatchType(null);
+        setIsSearching(false);
+        setVoiceSearchError(
+          'I could not hear that clearly. Please try again or type your search.'
+        );
+        return;
+      }
       setSearchResults(res.data);
       setSearchMatchType(res.matchType);
       if (res.matchType === 'none') {
@@ -257,6 +269,11 @@ export default function ShopHome() {
             onSearch={handleVoiceSearch}
             onSearchStart={handleVoiceSearchStart}
             isSearching={isSearching}
+            onError={(m) => {
+              setIsSearching(false);
+              setVoiceSearchError(m);
+            }}
+            onCancel={() => setIsSearching(false)}
           />
         </div>
       </div>
@@ -349,8 +366,14 @@ export default function ShopHome() {
             >
               <Mic className="w-7 h-7 text-amber-500" strokeWidth={1.8} />
             </div>
-            <p className="text-sm font-semibold text-amber-700 mb-1">Something went wrong</p>
-            <p className="text-xs text-amber-600">{voiceSearchError}</p>
+            {voiceSearchError === 'Something went wrong — tap the mic to try again' ? (
+              <>
+                <p className="text-sm font-semibold text-amber-700 mb-1">Something went wrong</p>
+                <p className="text-xs text-amber-600">{voiceSearchError}</p>
+              </>
+            ) : (
+              <p className="text-sm font-medium text-amber-700">{voiceSearchError}</p>
+            )}
           </div>
         ) : searchError ? (
           <div className="flex flex-col items-center justify-center py-10 bg-white rounded-xl shadow-sm border border-red-100 text-center px-4">
@@ -375,15 +398,12 @@ export default function ShopHome() {
                 >
                   {/* Product Image area */}
                   <div className="aspect-square bg-slate-50 rounded-xl mb-3 flex items-center justify-center p-4 overflow-hidden relative">
-                    {product.imageUrl ? (
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <Package className="w-12 h-12 text-slate-300" />
-                    )}
+                    <ProductImage
+                      src={product.imageUrl}
+                      category={product.category}
+                      alt={product.name}
+                      className="w-full h-full object-contain"
+                    />
                     {/* Out of stock badge */}
                     {!product.inStock && (
                       <div className="absolute top-2 left-2 bg-red-100 text-red-600 text-[10px] font-bold px-2 py-1 rounded-full">

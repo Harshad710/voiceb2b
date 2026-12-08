@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
 export default function ShopLoginPage() {
@@ -99,6 +100,13 @@ export default function ShopLoginPage() {
             {loading ? 'Logging in...' : 'Login'}
           </button>
         </form>
+
+        <p className="text-center text-sm text-slate-500 mt-6">
+          New retailer?{' '}
+          <Link href="/shop/register" className="text-[#185FA5] font-medium hover:underline">
+            Register
+          </Link>
+        </p>
       </div>
     </div>
   );

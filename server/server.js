@@ -25,6 +25,8 @@ app.use('/api/auth',     require('./routes/authRoutes'));   // Public: register 
 app.use('/api/users',    require('./routes/userRoutes'));
 app.use('/api/products', require('./routes/productRoutes'));
 app.use('/api/orders',   require('./routes/orderRoutes'));
+app.use('/api/voice',    require('./routes/voiceRoutes'));
+app.use('/api/admin',    require('./routes/adminRoutes'));
 
 // Health check — useful for deployment and load-balancer probes
 app.get('/api/health', (req, res) => {

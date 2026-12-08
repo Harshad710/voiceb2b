@@ -8,6 +8,7 @@ import { Order, OrderItem } from '@/lib/types';
 export default function OrderConfirmationPage() {
   const router = useRouter();
   const [order, setOrder] = useState<Order | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
   const [missing, setMissing] = useState(false);
 
   useEffect(() => {
@@ -22,6 +23,18 @@ export default function OrderConfirmationPage() {
       // second navigation to /shop will let it expire naturally.
     } catch {
       setMissing(true);
+    }
+
+    try {
+      const rawNames = sessionStorage.getItem('voiceb2b_last_order_names');
+      if (rawNames) {
+        const parsed = JSON.parse(rawNames);
+        if (parsed && typeof parsed === 'object') {
+          setNames(parsed as Record<string, string>);
+        }
+      }
+    } catch {
+      // Missing or invalid map -> empty map
     }
   }, []);
 
@@ -118,10 +131,15 @@ export default function OrderConfirmationPage() {
             {order.items.map((item: OrderItem, idx: number) => {
               // After POST /api/orders, productId is NOT populated — it's a raw ID string.
               // The server returns items with quantity and priceAtPurchase.
+              const id =
+                typeof item.productId === 'string'
+                  ? item.productId
+                  : item.productId._id;
               const productName =
-                typeof item.productId === 'object'
-                  ? (item.productId as any).name
-                  : `Product #${String(item.productId).slice(-6)}`;
+                names[id] ??
+                (typeof item.productId === 'object' && item.productId?.name
+                  ? item.productId.name
+                  : `Product #${id.slice(-6)}`);
 
               return (
                 <div

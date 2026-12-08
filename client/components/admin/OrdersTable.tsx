@@ -62,7 +62,8 @@ function formatCurrency(amount: number): string {
 export default function OrdersTable({ orders, onStatusUpdate }: Props) {
   return (
     <div className="rounded-xl border border-slate-800/60 bg-[#111827] overflow-hidden shadow-xl shadow-black/20">
-      <Table>
+      <div className="overflow-x-auto">
+        <Table className="min-w-[680px]">
         <TableHeader>
           <TableRow className="border-slate-800/60 hover:bg-transparent">
             <TableHead className="text-slate-400 font-semibold text-xs uppercase tracking-wider py-4 pl-6">
@@ -143,7 +144,8 @@ export default function OrdersTable({ orders, onStatusUpdate }: Props) {
             </TableRow>
           ))}
         </TableBody>
-      </Table>
+        </Table>
+      </div>
     </div>
   );
 }

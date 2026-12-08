@@ -23,6 +23,28 @@ export interface Product {
   imageUrl?: string;
   aliases: string[];
   inStock: boolean;
+  isActive?: boolean;
+}
+
+export interface AdminStats {
+  totalOrders: number;
+  pendingOrders: number;
+  processingOrders: number;
+  deliveredOrders: number;
+  totalRevenue: number;
+  retailerCount: number;
+  activeProductCount: number;
+}
+
+export interface AdminRetailer {
+  _id: string;
+  name: string;
+  phone: string;
+  address?: string;
+  createdAt: string;
+  orderCount: number;
+  totalSpent: number;
+  lastOrderAt: string | null;
 }
 
 export interface OrderItem {

@@ -16,6 +16,7 @@ import { fetchProducts } from '@/lib/shopApi';
 import { createOrder, OrderError } from '@/lib/shopApi';
 import { useCartStore } from '@/lib/cartStore';
 import { Product } from '@/lib/types';
+import ProductImage from '@/components/ProductImage';
 
 export default function CartPage() {
   const router = useRouter();
@@ -71,6 +72,17 @@ export default function CartPage() {
       // Stash the server response in sessionStorage so the confirmation
       // page can display the authoritative total without a second fetch.
       sessionStorage.setItem('voiceb2b_last_order', JSON.stringify(order));
+      try {
+        const nameMap: Record<string, string> = {};
+        for (const li of lineItems) {
+          if (li.product) {
+            nameMap[li.productId] = li.product.name;
+          }
+        }
+        sessionStorage.setItem('voiceb2b_last_order_names', JSON.stringify(nameMap));
+      } catch {
+        // Non-blocking: confirmation page falls back to Product #<id>
+      }
       clearCart();
       router.push('/shop/checkout/confirmation');
     } catch (err) {
@@ -170,15 +182,12 @@ export default function CartPage() {
               >
                 {/* Product image */}
                 <div className="w-14 h-14 rounded-xl bg-slate-50 flex items-center justify-center p-1 flex-shrink-0">
-                  {product.imageUrl ? (
-                    <img
-                      src={product.imageUrl}
-                      alt={product.name}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <Package className="w-8 h-8 text-slate-300" />
-                  )}
+                  <ProductImage
+                    src={product.imageUrl}
+                    category={product.category}
+                    alt={product.name}
+                    className="w-full h-full object-contain"
+                  />
                 </div>
 
                 {/* Name + brand */}

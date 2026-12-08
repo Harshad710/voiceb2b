@@ -8,8 +8,8 @@ import { Home, ShoppingBag, User } from 'lucide-react';
 export default function ShopLayoutClient({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
-  // Don't show bottom nav on login page
-  if (pathname === '/shop/login') {
+  // Don't show bottom nav on login or register page
+  if (pathname === '/shop/login' || pathname === '/shop/register') {
     return <>{children}</>;
   }
 
@@ -35,6 +35,9 @@ export default function ShopLayoutClient({ children }: { children: ReactNode }) 
     <div className="min-h-screen bg-slate-50 pb-[76px]">
       <main className="max-w-md mx-auto w-full bg-white min-h-screen relative shadow-sm">
         {children}
+        <p className="text-[11px] text-slate-400 text-center py-4 px-4">
+          Product images are for demo purposes only.
+        </p>
       </main>
 
       {/* Bottom Navigation */}

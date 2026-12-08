@@ -8,7 +8,7 @@
 //   switch to httpOnly cookies or a different store, only this file changes.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { Order, OrderStatus } from './types';
+import { AdminRetailer, AdminStats, Order, OrderStatus, Product } from './types';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -87,4 +87,81 @@ export async function updateOrderStatus(
 
   const json = await res.json();
   return json.data as Order;
+}
+
+export interface AdminProductPayload {
+  name: string;
+  brand: string;
+  category: string;
+  weight?: string;
+  price: number;
+  inStock?: boolean;
+  imageUrl?: string;
+  aliases?: string[];
+}
+
+async function adminFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
+    cache: 'no-store',
+    headers: {
+      ...adminAuthHeaders(),
+      ...(init.headers || {}),
+    },
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => ({}));
+    throw new Error(
+      errorBody?.message ?? `Request failed (${res.status} ${res.statusText})`
+    );
+  }
+
+  const json = await res.json();
+  return json.data as T;
+}
+
+export async function fetchAdminStats(): Promise<AdminStats> {
+  return adminFetch<AdminStats>('/api/admin/stats');
+}
+
+export async function fetchAdminRetailers(): Promise<AdminRetailer[]> {
+  return adminFetch<AdminRetailer[]>('/api/admin/retailers');
+}
+
+export async function fetchAdminProducts(): Promise<Product[]> {
+  return adminFetch<Product[]>('/api/admin/products');
+}
+
+export async function createAdminProduct(
+  payload: AdminProductPayload
+): Promise<Product> {
+  return adminFetch<Product>('/api/admin/products', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminProduct(
+  id: string,
+  payload: AdminProductPayload
+): Promise<Product> {
+  return adminFetch<Product>(`/api/admin/products/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function archiveAdminProduct(id: string): Promise<Product> {
+  return adminFetch<Product>(`/api/admin/products/${id}/archive`, {
+    method: 'PATCH',
+  });
+}
+
+export async function restoreAdminProduct(id: string): Promise<Product> {
+  return adminFetch<Product>(`/api/admin/products/${id}/restore`, {
+    method: 'PATCH',
+  });
 }
