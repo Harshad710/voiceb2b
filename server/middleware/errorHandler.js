@@ -29,6 +29,14 @@ const errorHandler = (err, req, res, next) => {
       .join(', ');
   }
 
+  if (statusCode >= 500) {
+    console.error(`[${statusCode}] ${err.name || 'Error'}: ${err.message}`);
+    if (process.env.NODE_ENV === 'production') {
+      statusCode = 500;
+      message = 'Server error';
+    }
+  }
+
   res.status(statusCode).json({
     success: false,
     message,

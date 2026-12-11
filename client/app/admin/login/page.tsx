@@ -2,7 +2,9 @@
 
 import { useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { Package2, Eye, EyeOff, AlertCircle, Loader2 } from 'lucide-react';
+import { Package2, AlertCircle, Loader2 } from 'lucide-react';
+import { validatePhone } from '@/lib/validators';
+import PasswordInput from '@/components/PasswordInput';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
@@ -10,20 +12,26 @@ export default function AdminLoginPage() {
   const router = useRouter();
   const [phone, setPhone]           = useState('');
   const [password, setPassword]     = useState('');
-  const [showPwd, setShowPwd]       = useState(false);
   const [error, setError]           = useState<string | null>(null);
   const [loading, setLoading]       = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error || 'Enter a 10-digit mobile number');
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await fetch(`${API_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, password }),
+        body: JSON.stringify({ phone: phoneCheck.value, password }),
       });
 
       const json = await res.json();
@@ -87,8 +95,10 @@ export default function AdminLoginPage() {
               <input
                 id="admin-phone"
                 type="tel"
+                inputMode="numeric"
+                maxLength={10}
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
                 placeholder="10-digit mobile number"
                 required
                 autoComplete="tel"
@@ -101,26 +111,16 @@ export default function AdminLoginPage() {
               <label htmlFor="admin-password" className="block text-sm font-medium text-slate-300">
                 Password
               </label>
-              <div className="relative">
-                <input
-                  id="admin-password"
-                  type={showPwd ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Your admin password"
-                  required
-                  autoComplete="current-password"
-                  className="w-full bg-slate-800/60 border border-slate-700/60 rounded-lg px-4 py-2.5 pr-11 text-white text-sm placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500/40 transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPwd((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition"
-                  aria-label={showPwd ? 'Hide password' : 'Show password'}
-                >
-                  {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+              <PasswordInput
+                id="admin-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Your admin password"
+                required
+                autoComplete="current-password"
+                iconClassName="text-slate-500 hover:text-slate-300"
+                className="w-full bg-slate-800/60 border border-slate-700/60 rounded-lg px-4 py-2.5 text-white text-sm placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/60 focus:border-indigo-500/40 transition"
+              />
             </div>
 
             {/* Submit */}

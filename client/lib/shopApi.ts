@@ -17,15 +17,23 @@ export function getRetailerToken(): string | null {
   return localStorage.getItem('retailer_token');
 }
 
+export interface RetailerData {
+  _id: string;
+  name: string;
+  phone: string;
+  role?: string;
+  address?: string;
+}
+
 /**
  * Returns the stored retailer identity data or null if not logged in.
  */
-export function getRetailerData(): { _id: string; name: string; phone: string } | null {
+export function getRetailerData(): RetailerData | null {
   if (typeof window === 'undefined') return null;
   const data = localStorage.getItem('retailer_data');
   if (!data) return null;
   try {
-    return JSON.parse(data);
+    return JSON.parse(data) as RetailerData;
   } catch {
     return null;
   }
@@ -229,7 +237,7 @@ export interface RegisterPayload {
   name: string;
   phone: string;
   password: string;
-  address?: string;
+  address: string;
 }
 
 export interface RegisterResponse {
@@ -250,7 +258,7 @@ export async function registerRetailer(
     name: payload.name,
     phone: payload.phone,
     password: payload.password,
-    ...(payload.address ? { address: payload.address } : {}),
+    address: payload.address,
   };
 
   let res: Response;
@@ -277,4 +285,47 @@ export async function registerRetailer(
     token: json.token,
     data: json.data,
   };
+}
+
+export class ProfileError extends Error {
+  code: 'AUTH' | 'BAD_REQ' | 'NETWORK' | 'SERVER';
+  constructor(message: string, code: ProfileError['code']) {
+    super(message);
+    this.name = 'ProfileError';
+    this.code = code;
+  }
+}
+
+export async function updateRetailerProfile(payload: {
+  name?: string;
+  address?: string;
+}): Promise<RetailerData> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}/api/auth/profile`, {
+      method: 'PATCH',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        ...retailerAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new ProfileError('Could not reach the server. Please try again.', 'NETWORK');
+  }
+
+  const json = await res.json().catch(() => ({}));
+
+  if (res.status === 401) {
+    throw new ProfileError('Session expired. Please log in again.', 'AUTH');
+  }
+  if (res.status === 400 || res.status === 403) {
+    throw new ProfileError(json?.message || 'Invalid profile update.', 'BAD_REQ');
+  }
+  if (!res.ok) {
+    throw new ProfileError(json?.message || 'Failed to update profile.', 'SERVER');
+  }
+
+  return json.data as RetailerData;
 }

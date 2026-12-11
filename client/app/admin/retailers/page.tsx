@@ -149,7 +149,7 @@ export default function AdminRetailersPage() {
                   <TableHead className="text-slate-400 font-semibold text-xs uppercase tracking-wider py-4">
                     Phone
                   </TableHead>
-                  <TableHead className="text-slate-400 font-semibold text-xs uppercase tracking-wider py-4">
+                  <TableHead className="hidden md:table-cell text-slate-400 font-semibold text-xs uppercase tracking-wider py-4">
                     Address
                   </TableHead>
                   <TableHead className="text-slate-400 font-semibold text-xs uppercase tracking-wider py-4">
@@ -180,7 +180,10 @@ export default function AdminRetailersPage() {
                     <TableCell className="py-4 text-sm text-slate-300 tabular-nums">
                       {retailer.phone}
                     </TableCell>
-                    <TableCell className="py-4 text-sm text-slate-400 max-w-xs truncate">
+                    <TableCell
+                      className="hidden md:table-cell py-4 text-sm text-slate-400 max-w-xs truncate"
+                      title={retailer.address || undefined}
+                    >
                       {retailer.address || '—'}
                     </TableCell>
                     <TableCell className="py-4 text-sm text-slate-400">

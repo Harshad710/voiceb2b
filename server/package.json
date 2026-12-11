@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "VoiceB2B backend API — Node.js + Express + MongoDB",
   "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js"
@@ -20,7 +23,9 @@
     "cors": "^2.8.6",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "express-rate-limit": "^8.7.6",
     "fuse.js": "^7.5.0",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.4.1"
   },

@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { validatePhone } from '@/lib/validators';
+import PasswordInput from '@/components/PasswordInput';
 
 export default function ShopLoginPage() {
   const router = useRouter();
@@ -14,13 +16,20 @@ export default function ShopLoginPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error || 'Enter a 10-digit mobile number');
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, password }),
+        body: JSON.stringify({ phone: phoneCheck.value, password }),
       });
 
       const data = await res.json();
@@ -68,10 +77,12 @@ export default function ShopLoginPage() {
             </label>
             <input
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
-              placeholder="Enter your phone number"
+              placeholder="10-digit mobile number"
               required
               disabled={loading}
             />
@@ -81,12 +92,12 @@ export default function ShopLoginPage() {
             <label className="block text-sm font-medium text-slate-700 mb-2">
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
               placeholder="Enter your password"
+              autoComplete="current-password"
               required
               disabled={loading}
             />

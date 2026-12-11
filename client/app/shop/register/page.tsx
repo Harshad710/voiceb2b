@@ -4,6 +4,13 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { registerRetailer } from '@/lib/shopApi';
+import {
+  countAddressWords,
+  validateAddress,
+  validateName,
+  validatePhone,
+} from '@/lib/validators';
+import PasswordInput from '@/components/PasswordInput';
 
 export default function ShopRegisterPage() {
   const router = useRouter();
@@ -15,9 +22,29 @@ export default function ShopRegisterPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const wordCount = countAddressWords(address);
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+
+    const nameCheck = validateName(name);
+    if (!nameCheck.valid) {
+      setError(nameCheck.error || 'Invalid name.');
+      return;
+    }
+
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error || 'Enter a 10-digit mobile number');
+      return;
+    }
+
+    const addrCheck = validateAddress(address);
+    if (!addrCheck.valid) {
+      setError(addrCheck.error || 'Address must be 3 to 15 words on one line.');
+      return;
+    }
 
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
@@ -27,10 +54,10 @@ export default function ShopRegisterPage() {
     setLoading(true);
     try {
       const result = await registerRetailer({
-        name: name.trim(),
-        phone: phone.trim(),
+        name: nameCheck.value,
+        phone: phoneCheck.value,
         password,
-        address: address.trim() || undefined,
+        address: addrCheck.value,
       });
 
       localStorage.setItem('retailer_token', result.token);
@@ -84,39 +111,48 @@ export default function ShopRegisterPage() {
             </label>
             <input
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
-              placeholder="Enter your phone number"
+              placeholder="10-digit mobile number"
               required
               disabled={loading}
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
-              Address <span className="text-slate-400 font-normal">(optional)</span>
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-sm font-medium text-slate-700">
+                Address
+              </label>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {wordCount} / 15 words
+              </span>
+            </div>
             <input
               type="text"
               value={address}
               onChange={(e) => setAddress(e.target.value)}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
-              placeholder="Shop address"
+              placeholder="Shop 12, Main Market, Sector 4"
+              required
               disabled={loading}
             />
+            <p className="text-xs text-slate-400 mt-1">3 to 15 words, one line</p>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-2">
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
               placeholder="Create a password"
+              autoComplete="new-password"
               required
               disabled={loading}
             />
@@ -126,12 +162,12 @@ export default function ShopRegisterPage() {
             <label className="block text-sm font-medium text-slate-700 mb-2">
               Confirm Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               className="w-full px-4 py-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#185FA5] focus:border-transparent text-slate-900 placeholder:text-slate-400"
               placeholder="Re-enter your password"
+              autoComplete="new-password"
               required
               disabled={loading}
             />

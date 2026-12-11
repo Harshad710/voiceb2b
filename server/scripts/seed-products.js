@@ -182,9 +182,27 @@ const products = [
 ];
 
 // ── Run ──────────────────────────────────────────────────────────────────
+function extractMongoHost(uri) {
+  try {
+    return new URL(uri).hostname || 'unknown';
+  } catch {
+    const stripped = String(uri).replace(/^mongodb(\+srv)?:\/\//i, '');
+    const afterAuth = stripped.includes('@') ? stripped.split('@').slice(1).join('@') : stripped;
+    return afterAuth.split('/')[0].split('?')[0].split(',')[0].split(':')[0] || 'unknown';
+  }
+}
+
 const run = async () => {
   if (!process.env.MONGODB_URI) {
     console.error('❌  MONGODB_URI is not set in .env — cannot connect.');
+    process.exit(1);
+  }
+
+  const host = extractMongoHost(process.env.MONGODB_URI);
+  console.log(`Target database host: ${host}`);
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (!isLocal && !process.argv.includes('--yes')) {
+    console.error(`Refusing to run against non-local host "${host}" without --yes.`);
     process.exit(1);
   }
 
